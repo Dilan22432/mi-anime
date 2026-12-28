@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#14121f">
+<title>My Anime List</title>
+<link rel="manifest" href="manifest.json">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#14121f;color:#ece9f5;font:15px system-ui,sans-serif;padding:0 10px 30px}
+button,input,select{font:inherit;color:inherit;background:#322d4a;border:0;border-radius:8px;padding:10px;min-width:0}
+input,select{width:100%}
+.acento{background:#e0567a}
+.fila{display:flex;gap:8px;margin:10px 0}
+.fila>*{flex:1}
+[hidden]{display:none!important}
+#grilla{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.card{background:#1e1b2e;border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:6px;text-align:center}
+.card img,.sin{width:100%;aspect-ratio:200/290;object-fit:cover;border-radius:8px}
+.sin{background:#322d4a;display:grid;place-items:center;font-size:56px;font-weight:700}
+.card b{flex:1;overflow-wrap:anywhere}
+.card a{color:#8ab4ff}
+.card .fila{margin:0;gap:4px}
+.card button{padding:8px 4px;font-size:13px}
+.res{display:flex;gap:10px;align-items:center;background:#1e1b2e;border-radius:12px;padding:8px;margin:8px 0}
+.res img{width:56px;height:80px;object-fit:cover;border-radius:6px}
+.res b{flex:1}
+dialog{background:#1e1b2e;color:inherit;border:0;border-radius:14px;width:min(420px,94vw)}
+dialog label{display:block;margin:8px 0}
+</style>
+</head>
+<body>
+<div class="fila"><button id="tListas">Mis listas</button><button id="tBuscar">Buscar</button></div>
+
+<section id="vListas">
+  <div class="fila"><select id="lista"></select><button class="acento" id="agregar">+ Agregar</button></div>
+  <input id="filtro" placeholder="Buscar por nombre">
+  <p id="contador"></p>
+  <div id="grilla"></div>
+  <div class="fila"><button id="importar">Importar</button><button id="exportar">Exportar copia</button></div>
+  <input type="file" id="archivo" accept=".json,application/json" hidden>
+</section>
+
+<section id="vBuscar" hidden>
+  <div class="fila"><select id="categoria"><option>Anime</option><option>Mangas</option><option>Manhwas</option></select></div>
+  <div class="fila"><input id="texto" placeholder="Nombre a buscar"><button id="ir" style="flex:0 0 90px">Buscar</button></div>
+  <div id="resultados"></div>
+</section>
+
+<dialog id="dlg">
+  <form method="dialog">
+    <label>Lista<select id="fLista"></select></label>
+    <label>Nombre<input id="fNombre"></label>
+    <label>Enlace<input id="fEnlace" type="url" placeholder="https://..."></label>
+    <label>Portada<input id="fImagen" type="file" accept="image/*"></label>
+    <label>Posición<input id="fPos" type="number" min="1"></label>
+    <div class="fila"><button value="no" formnovalidate>Cancelar</button><button type="button" class="acento" id="guardar">Guardar</button></div>
+  </form>
+</dialog>
+
+<script>
+const LISTAS = ["Anime","Anime pendientes","Mangas","Mangas pendientes","Manhwas","Manhwas pendientes"];
+const $ = id => document.getElementById(id);
+let db, lista = "Anime", items = [], edicion = null, portadaNueva = "";
+
+const pedir = r => new Promise((ok, mal) => { r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error); });
+const tabla = modo => db.transaction("listas", modo).objectStore("listas");
+const leer = async n => (await pedir(tabla("readonly").get(n))) || [];
+const escribir = (n, v) => pedir(tabla("readwrite").put(v, n));
+
+function el(tag, props = {}, ...hijos) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...hijos);
+  return e;
+}
+
+async function reducir(blob) {
+  const img = await createImageBitmap(blob);
+  const c = el("canvas", {width: 300, height: 435});
+  const s = Math.max(300 / img.width, 435 / img.height);
+  c.getContext("2d").drawImage(img, (300 - img.width * s) / 2, (435 - img.height * s) / 2, img.width * s, img.height * s);
+  return c.toDataURL("image/jpeg", .8);
+}
+
+async function cargar(n = lista) {
+  lista = $("lista").value = n;
+  items = await leer(n);
+  pintar();
+}
+
+function pintar() {
+  const f = $("filtro").value.trim().toLowerCase();
+  $("contador").textContent = items.length + " en esta lista";
+  $("grilla").replaceChildren(...items.map((a, i) => {
+    if (!a.nombre.toLowerCase().includes(f)) return "";
+    const foto = a.imagen ? el("img", {src: a.imagen, loading: "lazy", alt: ""})
+                          : el("div", {className: "sin"}, a.nombre[0].toUpperCase());
+    const card = el("div", {className: "card"}, foto, el("b", {}, `${i + 1}. ${a.nombre}`));
+    if (/^https?:\/\//i.test(a.enlace)) {
+      const copiar = el("button", {onclick: async () => { await navigator.clipboard.writeText(a.enlace); copiar.textContent = "¡Copiado!"; }}, "Copiar enlace");
+      card.append(el("a", {href: a.enlace, target: "_blank", rel: "noopener"}, "Abrir enlace"), copiar);
+    }
+    card.append(el("div", {className: "fila"},
+      el("button", {onclick: () => mover(i, -1)}, "▲"),
+      el("button", {onclick: () => mover(i, 1)}, "▼")),
+      el("div", {className: "fila"},
+      el("button", {onclick: () => abrir(i)}, "Editar"),
+      el("button", {onclick: () => borrar(i)}, "Eliminar")));
+    return card;
+  }));
+}
+
+async function mover(i, paso) {
+  const j = i + paso;
+  if (j < 0 || j >= items.length) return;
+  [items[i], items[j]] = [items[j], items[i]];
+  await escribir(lista, items);
+  pintar();
+}
+
+async function borrar(i) {
+  if (!confirm(`¿Eliminar «${items[i].nombre}»?`)) return;
+  items.splice(i, 1);
+  await escribir(lista, items);
+  pintar();
+}
+
+function abrir(i = null, nuevo = {}, destino = lista) {
+  edicion = i === null ? null : {i, lista};
+  const a = i === null ? nuevo : items[i];
+  portadaNueva = a.imagen || "";
+  $("fLista").value = destino;
+  $("fNombre").value = a.nombre || "";
+  $("fEnlace").value = a.enlace || "";
+  $("fImagen").value = "";
+  $("fPos").value = i === null ? "" : i + 1;
+  $("fPos").placeholder = "Al final";
+  $("dlg").showModal();
+}
+
+$("guardar").onclick = async () => {
+  const nombre = $("fNombre").value.trim(), enlace = $("fEnlace").value.trim();
+  if (!nombre) return alert("El nombre es obligatorio.");
+  if (enlace && !/^https?:\/\//i.test(enlace)) return alert("El enlace debe empezar con https://");
+  $("guardar").disabled = true;
+  try {
+    let imagen = portadaNueva;
+    const archivo = $("fImagen").files[0];
+    if (archivo) imagen = await reducir(archivo);
+    else if (imagen.startsWith("http")) {
+      try { imagen = await reducir(await (await fetch(imagen)).blob()); } catch {}
+    }
+    const destino = $("fLista").value;
+    const origen = edicion ? await leer(edicion.lista) : null;
+    if (edicion) origen.splice(edicion.i, 1);
+    const meta = edicion && edicion.lista === destino ? origen : await leer(destino);
+    const pos = parseInt($("fPos").value) || meta.length + 1;
+    meta.splice(Math.max(0, Math.min(pos - 1, meta.length)), 0, {nombre, enlace, imagen});
+    await escribir(destino, meta);
+    if (edicion && edicion.lista !== destino) await escribir(edicion.lista, origen);
+    $("dlg").close();
+    ver(false);
+    await cargar(destino);
+  } catch (e) {
+    alert("No se pudo guardar: " + e.message);
+  } finally {
+    $("guardar").disabled = false;
+  }
+};
+
+$("importar").onclick = () => $("archivo").click();
+$("archivo").onchange = async e => {
+  try {
+    const d = JSON.parse(await e.target.files[0].text());
+    if (d.app !== "my-anime-list") throw new Error("no es un archivo de tus listas");
+    if (confirm("Esto reemplaza las listas del celular. ¿Continuar?")) {
+      for (const n of LISTAS) await escribir(n, d.listas[n] || []);
+      await cargar();
+    }
+  } catch (err) { alert("No se pudo importar: " + err.message); }
+  e.target.value = "";
+};
+$("exportar").onclick = async () => {
+  const listas = {};
+  for (const n of LISTAS) listas[n] = await leer(n);
+  const url = URL.createObjectURL(new Blob([JSON.stringify({app: "my-anime-list", listas})]));
+  el("a", {href: url, download: "mis_listas_celular.json"}).click();
+};
+
+async function buscar() {
+  const texto = $("texto").value.trim(), cat = $("categoria").value;
+  if (!texto) return;
+  const variables = {texto, tipo: cat === "Anime" ? "ANIME" : "MANGA"};
+  if (cat === "Manhwas") variables.pais = "KR";
+  const query = `query($texto:String,$tipo:MediaType,$pais:CountryCode){Page(perPage:12){
+    media(search:$texto,type:$tipo,countryOfOrigin:$pais,isAdult:false,sort:SEARCH_MATCH){
+    title{english romaji native} coverImage{extraLarge medium}}}}`;
+  $("resultados").textContent = "Buscando…";
+  try {
+    const r = await fetch("https://graphql.anilist.co", {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({query, variables})});
+    if (!r.ok) throw new Error("error " + r.status);
+    const medios = (await r.json()).data.Page.media;
+    $("resultados").replaceChildren(...medios.map(m => {
+      const nombre = m.title.english || m.title.romaji || m.title.native;
+      return el("div", {className: "res"}, el("img", {src: m.coverImage.medium, alt: ""}), el("b", {}, nombre),
+        el("button", {onclick: () => abrir(null, {nombre, imagen: m.coverImage.extraLarge}, cat)}, "+"));
+    }));
+    if (!medios.length) $("resultados").textContent = "Sin resultados.";
+  } catch (e) { $("resultados").textContent = "No se pudo buscar: " + e.message; }
+}
+
+function ver(busqueda) {
+  $("vBuscar").hidden = !busqueda;
+  $("vListas").hidden = busqueda;
+  $("tBuscar").classList.toggle("acento", busqueda);
+  $("tListas").classList.toggle("acento", !busqueda);
+}
+
+(async () => {
+  for (const s of [$("lista"), $("fLista")]) s.append(...LISTAS.map(n => el("option", {}, n)));
+  const r = indexedDB.open("my-anime-list", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("listas");
+  db = await pedir(r);
+  $("tListas").onclick = () => ver(false);
+  $("tBuscar").onclick = () => ver(true);
+  $("lista").onchange = e => cargar(e.target.value);
+  $("filtro").oninput = pintar;
+  $("agregar").onclick = () => abrir();
+  $("ir").onclick = buscar;
+  $("texto").onkeydown = e => { if (e.key === "Enter") buscar(); };
+  ver(false);
+  await cargar();
+  navigator.storage?.persist?.();
+  navigator.serviceWorker?.register("sw.js");
+})();
+</script>
+</body>
+</html>
