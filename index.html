@@ -8,45 +8,58 @@
 <link rel="manifest" href="manifest.json">
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#14121f;color:#ece9f5;font:15px system-ui,sans-serif;padding:0 10px 30px}
-button,input,select{font:inherit;color:inherit;background:#322d4a;border:0;border-radius:8px;padding:10px;min-width:0}
-input,select{width:100%}
+body{margin:0;background:#14121f;color:#ece9f5;font:16px system-ui,sans-serif;padding:0 10px 90px}
+button,input,select{font:inherit;color:inherit;background:#322d4a;border:0;border-radius:12px;padding:0 12px;height:46px;min-width:0}
+header{position:sticky;top:0;background:#14121f;padding:10px 0;z-index:2}
+h1{margin:0;font-size:22px;text-align:center}
+.barra,.fila{display:flex;gap:8px;align-items:center;margin-top:8px}
+.barra h1,.fila>*{flex:1}
+.barra>select,.barra>button{width:104px}
+form input{flex:1;border-radius:23px}
+#vListas input,dialog input,dialog select{width:100%;margin-top:8px}
 .acento{background:#e0567a}
-.fila{display:flex;gap:8px;margin:10px 0}
-.fila>*{flex:1}
 [hidden]{display:none!important}
-#grilla{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
-.card{background:#1e1b2e;border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:6px;text-align:center}
-.card img,.sin{width:100%;aspect-ratio:200/290;object-fit:cover;border-radius:8px}
-.sin{background:#322d4a;display:grid;place-items:center;font-size:56px;font-weight:700}
-.card b{flex:1;overflow-wrap:anywhere}
-.card a{color:#8ab4ff}
-.card .fila{margin:0;gap:4px}
-.card button{padding:8px 4px;font-size:13px}
-.res{display:flex;gap:10px;align-items:center;background:#1e1b2e;border-radius:12px;padding:8px;margin:8px 0}
-.res img{width:56px;height:80px;object-fit:cover;border-radius:6px}
-.res b{flex:1}
-dialog{background:#1e1b2e;color:inherit;border:0;border-radius:14px;width:min(420px,94vw)}
-dialog label{display:block;margin:8px 0}
+#grilla{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.card{min-width:0;font-size:13px;text-align:center;overflow-wrap:anywhere}
+.card img,.sin{width:100%;aspect-ratio:200/290;object-fit:cover;border-radius:10px;display:block;margin-bottom:4px}
+.sin{background:#322d4a;display:grid;place-items:center;font-size:40px;font-weight:700}
+.res{display:flex;gap:14px;align-items:center;padding:8px 0}
+.res img{width:72px;height:104px;object-fit:cover;border-radius:10px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#1e1b2e;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;height:64px;background:none;border-radius:0;color:#a9a3c2;font-size:12px}
+nav button.activo{color:#e0567a}
+nav svg{display:block;margin:auto;width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2}
+dialog{background:#1e1b2e;color:inherit;border:0;border-radius:18px;width:min(420px,94vw)}
+dialog label{display:block;margin:10px 0}
+#menu button{display:block;width:100%;margin-top:8px}
 </style>
 </head>
 <body>
-<div class="fila"><button id="tListas">Mis listas</button><button id="tBuscar">Buscar</button></div>
+<section id="vBuscar">
+  <header><h1>MAL</h1>
+    <div class="barra"><select id="categoria"><option>Anime</option><option>Mangas</option><option>Manhwas</option></select>
+      <form id="formBuscar" style="flex:1;display:flex"><input id="texto" type="search" enterkeyhint="search" placeholder="🔍 Buscar"></form></div>
+  </header>
+  <div id="resultados"><p>Escribe un nombre y pulsa Enter.</p></div>
+</section>
 
-<section id="vListas">
-  <div class="fila"><select id="lista"></select><button class="acento" id="agregar">+ Agregar</button></div>
-  <input id="filtro" placeholder="Buscar por nombre">
+<section id="vListas" hidden>
+  <header>
+    <div class="barra"><select id="lista"></select><h1>MAL</h1><button class="acento" id="agregar">Agregar</button></div>
+    <input id="filtro" type="search" placeholder="Buscar por nombre">
+  </header>
   <p id="contador"></p>
   <div id="grilla"></div>
   <div class="fila"><button id="importar">Importar</button><button id="exportar">Exportar copia</button></div>
   <input type="file" id="archivo" accept=".json,application/json" hidden>
 </section>
 
-<section id="vBuscar" hidden>
-  <div class="fila"><select id="categoria"><option>Anime</option><option>Mangas</option><option>Manhwas</option></select></div>
-  <div class="fila"><input id="texto" placeholder="Nombre a buscar"><button id="ir" style="flex:0 0 90px">Buscar</button></div>
-  <div id="resultados"></div>
-</section>
+<nav>
+  <button id="tBuscar"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M6 9v11h12V9"/></svg>Home</button>
+  <button id="tListas"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M6 9v11h12V9M9 13h.1M12 13h3M9 17h.1M12 17h3"/></svg>My List</button>
+</nav>
+
+<dialog id="menu"></dialog>
 
 <dialog id="dlg">
   <form method="dialog">
@@ -96,19 +109,20 @@ function pintar() {
     if (!a.nombre.toLowerCase().includes(f)) return "";
     const foto = a.imagen ? el("img", {src: a.imagen, loading: "lazy", alt: ""})
                           : el("div", {className: "sin"}, a.nombre[0].toUpperCase());
-    const card = el("div", {className: "card"}, foto, el("b", {}, `${i + 1}. ${a.nombre}`));
-    if (/^https?:\/\//i.test(a.enlace)) {
-      const copiar = el("button", {onclick: async () => { await navigator.clipboard.writeText(a.enlace); copiar.textContent = "¡Copiado!"; }}, "Copiar enlace");
-      card.append(el("a", {href: a.enlace, target: "_blank", rel: "noopener"}, "Abrir enlace"), copiar);
-    }
-    card.append(el("div", {className: "fila"},
-      el("button", {onclick: () => mover(i, -1)}, "▲"),
-      el("button", {onclick: () => mover(i, 1)}, "▼")),
-      el("div", {className: "fila"},
-      el("button", {onclick: () => abrir(i)}, "Editar"),
-      el("button", {onclick: () => borrar(i)}, "Eliminar")));
-    return card;
+    return el("div", {className: "card", onclick: () => opciones(i)}, foto, `${i + 1}. ${a.nombre}`);
   }));
+}
+
+function opciones(i) {
+  const a = items[i], m = $("menu");
+  const op = (texto, accion) => el("button", {onclick: () => { m.close(); accion(); }}, texto);
+  const enlace = /^https?:\/\//i.test(a.enlace)
+    ? [op("Abrir enlace", () => window.open(a.enlace, "_blank", "noopener")),
+       op("Copiar enlace", () => navigator.clipboard.writeText(a.enlace))] : [];
+  m.replaceChildren(el("b", {}, a.nombre), ...enlace,
+    op("▲ Subir", () => mover(i, -1)), op("▼ Bajar", () => mover(i, 1)),
+    op("Editar", () => abrir(i)), op("Eliminar", () => borrar(i)), op("Cerrar", () => {}));
+  m.showModal();
 }
 
 async function mover(i, paso) {
@@ -160,8 +174,8 @@ $("guardar").onclick = async () => {
     await escribir(destino, meta);
     if (edicion && edicion.lista !== destino) await escribir(edicion.lista, origen);
     $("dlg").close();
-    ver(false);
-    await cargar(destino);
+    await cargar($("vListas").hidden ? lista : destino);
+    if ($("vListas").hidden) alert("Agregado a " + destino);
   } catch (e) {
     alert("No se pudo guardar: " + e.message);
   } finally {
@@ -204,8 +218,8 @@ async function buscar() {
     const medios = (await r.json()).data.Page.media;
     $("resultados").replaceChildren(...medios.map(m => {
       const nombre = m.title.english || m.title.romaji || m.title.native;
-      return el("div", {className: "res"}, el("img", {src: m.coverImage.medium, alt: ""}), el("b", {}, nombre),
-        el("button", {onclick: () => abrir(null, {nombre, imagen: m.coverImage.extraLarge}, cat)}, "+"));
+      return el("div", {className: "res", onclick: () => abrir(null, {nombre, imagen: m.coverImage.extraLarge}, cat)},
+        el("img", {src: m.coverImage.medium, alt: ""}), el("b", {}, nombre));
     }));
     if (!medios.length) $("resultados").textContent = "Sin resultados.";
   } catch (e) { $("resultados").textContent = "No se pudo buscar: " + e.message; }
@@ -214,8 +228,8 @@ async function buscar() {
 function ver(busqueda) {
   $("vBuscar").hidden = !busqueda;
   $("vListas").hidden = busqueda;
-  $("tBuscar").classList.toggle("acento", busqueda);
-  $("tListas").classList.toggle("acento", !busqueda);
+  $("tBuscar").classList.toggle("activo", busqueda);
+  $("tListas").classList.toggle("activo", !busqueda);
 }
 
 (async () => {
@@ -228,9 +242,8 @@ function ver(busqueda) {
   $("lista").onchange = e => cargar(e.target.value);
   $("filtro").oninput = pintar;
   $("agregar").onclick = () => abrir();
-  $("ir").onclick = buscar;
-  $("texto").onkeydown = e => { if (e.key === "Enter") buscar(); };
-  ver(false);
+  $("formBuscar").onsubmit = e => { e.preventDefault(); $("texto").blur(); buscar(); };
+  ver(true);
   await cargar();
   navigator.storage?.persist?.();
   navigator.serviceWorker?.register("sw.js");
