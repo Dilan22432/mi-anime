@@ -32,6 +32,13 @@ nav svg{display:block;margin:auto;width:26px;height:26px;fill:none;stroke:curren
 dialog{background:#1e1b2e;color:inherit;border:0;border-radius:18px;width:min(420px,94vw)}
 dialog label{display:block;margin:10px 0}
 #menu button{display:block;width:100%;margin-top:8px}
+.portada{position:relative}
+.bandera{position:absolute;right:6px;bottom:10px;width:20px;height:14px;border-radius:2px;
+  background:linear-gradient(#af151b 25%,#fabd00 25% 75%,#af151b 75%)}
+.res .portada{flex:none}
+.res .portada img{display:block}
+.res .bandera{right:5px;bottom:5px;width:17px;height:11px}
+.credito{text-align:center;font-size:11px;color:#a9a3c2}
 </style>
 </head>
 <body>
@@ -41,6 +48,7 @@ dialog label{display:block;margin:10px 0}
       <form id="formBuscar" style="flex:1;display:flex"><input id="texto" type="search" enterkeyhint="search" placeholder="🔍 Buscar"></form></div>
   </header>
   <div id="resultados"><p>Cargando recomendados…</p></div>
+  <p class="credito">Datos de doblaje: <a href="https://mydublist.com" style="color:inherit">MyDubList</a> (CC BY 4.0)</p>
 </section>
 
 <section id="vListas" hidden>
@@ -52,6 +60,7 @@ dialog label{display:block;margin:10px 0}
   <div id="grilla"></div>
   <div class="fila"><button id="importar">Importar</button><button id="exportar">Exportar copia</button></div>
   <input type="file" id="archivo" accept=".json,application/json" hidden>
+  <p class="credito">Datos de doblaje: <a href="https://mydublist.com" style="color:inherit">MyDubList</a> (CC BY 4.0)</p>
 </section>
 
 <nav>
@@ -75,7 +84,9 @@ dialog label{display:block;margin:10px 0}
 <script>
 const LISTAS = ["Anime","Anime pendientes","Mangas","Mangas pendientes","Manhwas","Manhwas pendientes"];
 const $ = id => document.getElementById(id);
-let db, lista = "Anime", items = [], edicion = null, portadaNueva = "";
+let db, lista = "Anime", items = [], edicion = null, portadaNueva = "", sugerido = {};
+let doblados = new Set(), ids = {};
+const URL_DOBLAJE = "https://raw.githubusercontent.com/Joelis57/MyDubList/main/dubs/confidence/low/dubbed_spanish.json";
 
 const pedir = r => new Promise((ok, mal) => { r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error); });
 const tabla = modo => db.transaction("listas", modo).objectStore("listas");
@@ -96,6 +107,94 @@ async function reducir(blob) {
   return c.toDataURL("image/jpeg", .8);
 }
 
+// ---------- Doblaje al español ----------
+const limpio = t => t.toLowerCase().trim().replace(/\s+/g, " ").replace(/\.+$/, "");
+const simple = t => t.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const mismo = (a, b) => limpio(a) === limpio(b);
+const cola = [], pedidos = new Set();
+let buscando = false;
+
+function idDe(a) {
+  const link = /myanimelist\.net\/anime\/(\d+)/.exec(a.enlace || "");
+  return link ? Number(link[1]) : a.mal || ids[limpio(a.nombre)];
+}
+
+// Si todavía no conoce el anime, lo pone en cola para buscarlo.
+function doblado(a) {
+  const id = idDe(a);
+  if (id) return doblados.has(id);
+  const clave = limpio(a.nombre);
+  if (!pedidos.has(clave)) {
+    pedidos.add(clave);
+    cola.push({nombre: a.nombre, intentos: 0});
+    identificar();
+  }
+  return false;
+}
+
+async function buscarId(nombre) {
+  const query = `query($s:String){Page(perPage:15){media(search:$s,type:ANIME){
+    idMal title{romaji english native} synonyms}}}`;
+  const r = await fetch("https://graphql.anilist.co", {method: "POST",
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify({query, variables: {s: nombre}})});
+  if (r.status === 404) return 0;
+  if (!r.ok) throw new Error("error " + r.status);
+  const medios = (await r.json()).data.Page.media.filter(m => m.idMal);
+  const iguales = medios.filter(m => [...Object.values(m.title), ...(m.synonyms || [])]
+    .some(t => t && simple(t) === simple(nombre))).map(m => m.idMal);
+  if (iguales.length) return iguales.find(i => doblados.has(i)) || iguales[0];
+  return medios.length ? medios[0].idMal : 0;
+}
+
+async function identificar() {
+  if (buscando) return;
+  buscando = true;
+  while (cola.length) {
+    const p = cola.shift();
+    let espera = 2500;
+    try {
+      const id = await buscarId(p.nombre);
+      if (id) {
+        ids[limpio(p.nombre)] = id;
+        await escribir("_ids", ids);
+        refrescar();
+      }
+    } catch {
+      espera = 60000;           // sin internet o demasiadas consultas
+      if (++p.intentos < 4) cola.push(p);
+    }
+    await new Promise(ok => setTimeout(ok, espera));
+  }
+  buscando = false;
+}
+
+async function actualizarDoblajes() {
+  const copia = await pedir(tabla("readonly").get("_doblaje"));
+  if (copia) doblados = new Set(copia.lista);
+  if (copia && Date.now() - copia.fecha < 7 * 24 * 3600 * 1000) return;
+  try {
+    const d = await (await fetch(URL_DOBLAJE)).json();
+    if (!d.dubbed?.length) return;
+    doblados = new Set(d.dubbed);
+    await escribir("_doblaje", {fecha: Date.now(), lista: d.dubbed});
+    refrescar();
+  } catch {}                    // sin internet: se usa la copia guardada
+}
+
+// No redibuja con una ventana abierta, para no cambiar de sitio lo que estás editando.
+let pendienteRefrescar;
+function refrescar() {
+  clearTimeout(pendienteRefrescar);
+  if ($("menu").open || $("dlg").open) pendienteRefrescar = setTimeout(refrescar, 1000);
+  else { pintar(); marcarResultados(); }
+}
+
+function marcarResultados() {
+  for (const caja of $("resultados").querySelectorAll(".portada[data-mal]"))
+    if (doblados.has(Number(caja.dataset.mal)) && !caja.querySelector(".bandera"))
+      caja.append(el("span", {className: "bandera", title: "Doblado al español"}));
+}
+
 async function cargar(n = lista) {
   lista = $("lista").value = n;
   items = await leer(n);
@@ -103,13 +202,24 @@ async function cargar(n = lista) {
 }
 
 function pintar() {
+  // Solo en «Anime pendientes»: los doblados primero, igual que en la PC.
+  if (lista === "Anime pendientes") {
+    const orden = [...items].sort((a, b) => doblado(b) - doblado(a));
+    if (orden.some((a, i) => a !== items[i])) {
+      items = orden;
+      escribir(lista, items);
+    }
+  }
   const f = $("filtro").value.trim().toLowerCase();
   $("contador").textContent = items.length + " en esta lista";
   $("grilla").replaceChildren(...items.map((a, i) => {
     if (!a.nombre.toLowerCase().includes(f)) return "";
     const foto = a.imagen ? el("img", {src: a.imagen, loading: "lazy", alt: ""})
                           : el("div", {className: "sin"}, a.nombre[0].toUpperCase());
-    return el("div", {className: "card", onclick: () => opciones(i)}, foto, `${i + 1}. ${a.nombre}`);
+    const portada = el("div", {className: "portada"}, foto);
+    if (lista.startsWith("Anime") && doblado(a))
+      portada.append(el("span", {className: "bandera", title: "Doblado al español"}));
+    return el("div", {className: "card", onclick: () => opciones(i)}, portada, `${i + 1}. ${a.nombre}`);
   }));
 }
 
@@ -144,6 +254,7 @@ function abrir(i = null, nuevo = {}, destino = lista) {
   edicion = i === null ? null : {i, lista};
   const a = i === null ? nuevo : items[i];
   portadaNueva = a.imagen || "";
+  sugerido = a;
   $("fLista").value = destino;
   $("fNombre").value = a.nombre || "";
   $("fEnlace").value = a.enlace || "";
@@ -166,13 +277,26 @@ $("guardar").onclick = async () => {
       try { imagen = await reducir(await (await fetch(imagen)).blob()); } catch {}
     }
     const destino = $("fLista").value;
-    const origen = edicion ? await leer(edicion.lista) : null;
-    if (edicion) origen.splice(edicion.i, 1);
-    const meta = edicion && edicion.lista === destino ? origen : await leer(destino);
+    const tocadas = {};
+    const traer = async n => tocadas[n] ||= await leer(n);
+    const viejo = edicion ? (await traer(edicion.lista)).splice(edicion.i, 1)[0] : null;
+    const meta = await traer(destino);
+    let previo = {};
+    // Sin repetidos: si está en la otra lista del par (lista / pendientes), se mueve.
+    if (!viejo || edicion.lista !== destino || !mismo(viejo.nombre, nombre)) {
+      if (meta.some(a => mismo(a.nombre, nombre))) return alert(`«${nombre}» ya está en esta lista.`);
+      const otra = destino.endsWith(" pendientes") ? destino.replace(" pendientes", "") : destino + " pendientes";
+      const resto = await traer(otra);
+      const k = resto.findIndex(a => mismo(a.nombre, nombre));
+      if (k >= 0) previo = resto.splice(k, 1)[0];
+    }
+    const conocido = [viejo, sugerido, previo].find(a => a?.mal && mismo(a.nombre, nombre));
+    const nuevo = {nombre, enlace: enlace || previo.enlace || "", imagen: imagen || previo.imagen || ""};
+    if (conocido) nuevo.mal = conocido.mal;
     const pos = parseInt($("fPos").value) || meta.length + 1;
-    meta.splice(Math.max(0, Math.min(pos - 1, meta.length)), 0, {nombre, enlace, imagen});
-    await escribir(destino, meta);
-    if (edicion && edicion.lista !== destino) await escribir(edicion.lista, origen);
+    meta.splice(Math.max(0, Math.min(pos - 1, meta.length)), 0, nuevo);
+    const t = tabla("readwrite");
+    await Promise.all(Object.entries(tocadas).map(([n, v]) => pedir(t.put(v, n))));
     $("dlg").close();
     await cargar($("vListas").hidden ? lista : destino);
     if ($("vListas").hidden) alert("Agregado a " + destino);
@@ -215,7 +339,7 @@ async function buscar() {
   if (cat === "Manhwas") variables.pais = "KR";
   const query = `query($texto:String,$tipo:MediaType,$pais:CountryCode,$orden:[MediaSort]){Page(perPage:15){
     media(search:$texto,type:$tipo,countryOfOrigin:$pais,isAdult:false,sort:$orden){
-    title{english romaji native} coverImage{extraLarge medium}}}}`;
+    idMal title{english romaji native} coverImage{extraLarge medium}}}}`;
   try {
     let medios = texto ? null : recomendados[cat];
     if (!medios) {
@@ -229,9 +353,13 @@ async function buscar() {
     if (mio !== turno) return;
     $("resultados").replaceChildren(...medios.map(m => {
       const nombre = m.title.english || m.title.romaji || m.title.native;
-      return el("div", {className: "res", onclick: () => abrir(null, {nombre, imagen: m.coverImage.extraLarge}, cat)},
-        el("img", {src: m.coverImage.medium, loading: "lazy", alt: ""}), el("b", {}, nombre));
+      const mal = cat === "Anime" ? m.idMal : null;
+      const portada = el("div", {className: "portada"}, el("img", {src: m.coverImage.medium, loading: "lazy", alt: ""}));
+      if (mal) portada.dataset.mal = mal;
+      return el("div", {className: "res", onclick: () => abrir(null, {nombre, mal, imagen: m.coverImage.extraLarge}, cat)},
+        portada, el("b", {}, nombre));
     }));
+    marcarResultados();
     if (!medios.length) $("resultados").textContent = "Sin resultados.";
     else if (!texto) $("resultados").prepend(el("p", {}, `🔥 ${cat} en tendencia`));
   } catch (e) {
@@ -259,7 +387,9 @@ function ver(busqueda) {
   $("formBuscar").onsubmit = e => { e.preventDefault(); $("texto").blur(); buscar(); };
   $("categoria").onchange = buscar;
   $("texto").oninput = () => { if (!$("texto").value) buscar(); };
+  ids = (await pedir(tabla("readonly").get("_ids"))) || {};
   ver(true);
+  await actualizarDoblajes();
   await cargar();
   buscar();
   navigator.storage?.persist?.();
