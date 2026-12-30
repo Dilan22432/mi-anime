@@ -40,7 +40,7 @@ dialog label{display:block;margin:10px 0}
     <div class="barra"><select id="categoria"><option>Anime</option><option>Mangas</option><option>Manhwas</option></select>
       <form id="formBuscar" style="flex:1;display:flex"><input id="texto" type="search" enterkeyhint="search" placeholder="🔍 Buscar"></form></div>
   </header>
-  <div id="resultados"><p>Escribe un nombre y pulsa Enter.</p></div>
+  <div id="resultados"><p>Cargando recomendados…</p></div>
 </section>
 
 <section id="vListas" hidden>
@@ -202,27 +202,41 @@ $("exportar").onclick = async () => {
   el("a", {href: url, download: "mis_listas_celular.json"}).click();
 };
 
+const recomendados = {};
+let turno = 0;
+
+// Sin texto muestra los que están en tendencia; con texto, busca por nombre.
 async function buscar() {
   const texto = $("texto").value.trim(), cat = $("categoria").value;
-  if (!texto) return;
-  const variables = {texto, tipo: cat === "Anime" ? "ANIME" : "MANGA"};
+  const mio = ++turno;
+  const variables = {tipo: cat === "Anime" ? "ANIME" : "MANGA",
+                     orden: texto ? "SEARCH_MATCH" : "TRENDING_DESC"};
+  if (texto) variables.texto = texto;
   if (cat === "Manhwas") variables.pais = "KR";
-  const query = `query($texto:String,$tipo:MediaType,$pais:CountryCode){Page(perPage:12){
-    media(search:$texto,type:$tipo,countryOfOrigin:$pais,isAdult:false,sort:SEARCH_MATCH){
+  const query = `query($texto:String,$tipo:MediaType,$pais:CountryCode,$orden:[MediaSort]){Page(perPage:15){
+    media(search:$texto,type:$tipo,countryOfOrigin:$pais,isAdult:false,sort:$orden){
     title{english romaji native} coverImage{extraLarge medium}}}}`;
-  $("resultados").textContent = "Buscando…";
   try {
-    const r = await fetch("https://graphql.anilist.co", {method: "POST",
-      headers: {"Content-Type": "application/json"}, body: JSON.stringify({query, variables})});
-    if (!r.ok) throw new Error("error " + r.status);
-    const medios = (await r.json()).data.Page.media;
+    let medios = texto ? null : recomendados[cat];
+    if (!medios) {
+      $("resultados").textContent = texto ? "Buscando…" : "Cargando recomendados…";
+      const r = await fetch("https://graphql.anilist.co", {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify({query, variables})});
+      if (!r.ok) throw new Error("error " + r.status);
+      medios = (await r.json()).data.Page.media;
+      if (!texto) recomendados[cat] = medios;
+    }
+    if (mio !== turno) return;
     $("resultados").replaceChildren(...medios.map(m => {
       const nombre = m.title.english || m.title.romaji || m.title.native;
       return el("div", {className: "res", onclick: () => abrir(null, {nombre, imagen: m.coverImage.extraLarge}, cat)},
-        el("img", {src: m.coverImage.medium, alt: ""}), el("b", {}, nombre));
+        el("img", {src: m.coverImage.medium, loading: "lazy", alt: ""}), el("b", {}, nombre));
     }));
     if (!medios.length) $("resultados").textContent = "Sin resultados.";
-  } catch (e) { $("resultados").textContent = "No se pudo buscar: " + e.message; }
+    else if (!texto) $("resultados").prepend(el("p", {}, `🔥 ${cat} en tendencia`));
+  } catch (e) {
+    if (mio === turno) $("resultados").textContent = "No se pudo buscar: " + e.message;
+  }
 }
 
 function ver(busqueda) {
@@ -243,8 +257,11 @@ function ver(busqueda) {
   $("filtro").oninput = pintar;
   $("agregar").onclick = () => abrir();
   $("formBuscar").onsubmit = e => { e.preventDefault(); $("texto").blur(); buscar(); };
+  $("categoria").onchange = buscar;
+  $("texto").oninput = () => { if (!$("texto").value) buscar(); };
   ver(true);
   await cargar();
+  buscar();
   navigator.storage?.persist?.();
   navigator.serviceWorker?.register("sw.js");
 })();
